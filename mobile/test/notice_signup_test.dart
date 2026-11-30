@@ -101,12 +101,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.descendant(
-        of: find.byType(AlertDialog),
+        of: find.byType(AppBar),
+        matching: find.text('공지사항'),
+      ),
+      findsOneWidget,
+    );
+
+    expect(find.text('휴무 일정 변경'), findsOneWidget);
+
+    expect(
+      find.descendant(
+        of: find.byType(SelectableText),
         matching: find.text('휴무일에는 대여와 반납이 중단됩니다.'),
       ),
       findsOneWidget,
     );
-    await tester.tap(find.text('닫기'));
+
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(ValueKey('delete-notice-$id')));
     await tester.pumpAndSettle();

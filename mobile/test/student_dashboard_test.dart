@@ -42,6 +42,19 @@ void main() {
     await tester.pumpWidget(DeptRentalApp(store: store, authApi: api));
     await loginTestStudent(tester);
     await tester.pumpAndSettle();
+    Finder homeScroll() => find
+        .descendant(
+          of: find.byType(HomeScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('student-next-return')),
+      150,
+      scrollable: homeScroll(),
+    );
+    await tester.pumpAndSettle();
     expect(
       find.descendant(
         of: find.byKey(const Key('student-next-return')),
@@ -49,6 +62,10 @@ void main() {
       ),
       findsOneWidget,
     );
+
+    tester.state<ScrollableState>(homeScroll()).position.jumpTo(0);
+    await tester.pumpAndSettle();
+
     expect(
       find.descendant(
         of: find.byKey(const Key('student-due')),

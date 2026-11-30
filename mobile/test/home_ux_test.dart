@@ -51,10 +51,29 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('[중요] 학과 물품 이용 안내'));
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-    await tester.tap(find.text('닫기'));
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text('공지사항'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('학과 물품 이용 안내'),
+      findsOneWidget,
+    );
+    expect(find.byType(SelectableText), findsOneWidget);
+
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(const Key('student-all-notices')));
+    tester.state<ScrollableState>(homeScroll()).position.jumpTo(0);
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('student-all-notices')),
+      150,
+      scrollable: homeScroll(),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('student-all-notices')));
     await tester.pumpAndSettle();
