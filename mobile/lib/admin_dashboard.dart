@@ -53,12 +53,12 @@ class AdminDashboard extends StatelessWidget {
     final overdue = active
         .where((r) => dateOnly(r.due).isBefore(dateOnly(DateTime.now())))
         .length;
-    final completed = store.rentals.where((r) => !r.isActive).length;
+    final completed = store.adminRentalRecords.where((r) => !r.isActive).length;
     final recent = <({DateTime at, Widget row})>[
       for (final request in store.pendingRequests)
         (at: request.requestedAt, row: _requestRow(request)),
       for (final rental in returns)
-        (at: rental.returnRequestedAt!, row: _returnRow(rental)),
+        (at: (rental.returnRequestedAt ?? rental.start), row: _returnRow(rental)),
     ]..sort((a, b) => b.at.compareTo(a.at));
 
     return ListView(

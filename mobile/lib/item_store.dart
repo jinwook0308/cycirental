@@ -3,6 +3,9 @@ import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 
+import 'notification_api.dart';
+import 'notification_store.dart';
+import 'notice_api.dart';
 import 'auth_api.dart';
 import 'item_api.dart';
 import 'item_model.dart';
@@ -38,6 +41,7 @@ class DemoRequest {
   final String student;
   final String studentId;
   final String studentNumber;
+
   String get studentLabel => studentDisplayLabel(student, studentNumber);
   final DateTime due;
   RequestStatus status = RequestStatus.pending;
@@ -53,6 +57,7 @@ class RentalRecord {
     this.student = '',
     this.studentId = '',
     this.studentNumber = '',
+    this.serverId,
     this.serverManaged = false,
     this.serverReturnPending = false,
   });
@@ -61,13 +66,17 @@ class RentalRecord {
   final String student;
   final String studentId;
   final String studentNumber;
+  final int? serverId;
+
   String get studentLabel => studentDisplayLabel(student, studentNumber);
+
   final DateTime start;
   final DateTime due;
   DateTime? returnedAt;
   DateTime? returnRequestedAt;
   final bool serverManaged;
   final bool serverReturnPending;
+
   bool get isReturnPending =>
       isActive && (returnRequestedAt != null || serverReturnPending);
 
@@ -104,9 +113,16 @@ class ItemStore extends ChangeNotifier {
        _items = List<RentalItem>.of(initialItems ?? const []),
        _now = now ?? DateTime.now {
     noticeStore.addListener(notifyListeners);
+    notificationStore.addListener(notifyListeners);
   }
 
-  final NoticeStore noticeStore = NoticeStore();
+  late final NoticeStore noticeStore = NoticeStore(
+    api: _rentalApi == null ? null : NoticeApi(),
+  );
+
+  late final NotificationStore notificationStore = NotificationStore(
+    api: _rentalApi == null ? null : NotificationApi(),
+  );
 
   final DateTime Function() _now;
 
@@ -135,12 +151,16 @@ class ItemStore extends ChangeNotifier {
   bool _hasRentalSnapshot = false;
 
   bool get usesServerRentals => _rentalToken != null;
+
   bool get rentalCountsKnown => !usesServerRentals || _hasRentalSnapshot;
 
-  void setRentalSession(String? token) {
+  bool _isAdminSession = false;
+
+  void setRentalSession(String? token, {bool isAdmin = false}) {
     if (_rentalApi == null) return;
     _rentalRevision++;
     _rentalToken = token;
+    _isAdminSession = token != null && isAdmin;
     _serverRentals.clear();
     loadingRentals = false;
     rentalActionPending = false;
@@ -162,7 +182,9 @@ class ItemStore extends ChangeNotifier {
     rentalLoadError = null;
     notifyListeners();
     try {
-      final rows = await _rentalApi!.myRentals(token);
+      final rows = _isAdminSession
+          ? await _rentalApi!.adminRentals(token)
+          : await _rentalApi!.myRentals(token);
       if (!_isCurrentRentalOperation(revision)) return;
       _serverRentals
         ..clear()
@@ -202,7 +224,12 @@ class ItemStore extends ChangeNotifier {
     Future<RentalResponse> Function(String token) submit,
   ) async {
     final token = _rentalToken;
-    if (token == null || _disposed || rentalActionPending) return false;
+    if (token == null ||
+        _disposed ||
+        rentalActionPending ||
+        itemActionPending) {
+      return false;
+    }
     // A GET started before the write may return older data.
     final revision = ++_rentalRevision;
     loadingRentals = false;
@@ -240,9 +267,15 @@ class ItemStore extends ChangeNotifier {
   DemoRequest _serverRequest(RentalResponse row) =>
       DemoRequest(
           item: _itemForRental(row),
-          student: currentUserName,
-          studentId: currentUserId,
-          studentNumber: currentUserStudentNumber,
+          student: row is AdminRentalResponse
+              ? row.studentName
+              : currentUserName,
+          studentId: row is AdminRentalResponse
+              ? row.studentNumber
+              : currentUserId,
+          studentNumber: row is AdminRentalResponse
+              ? row.studentNumber
+              : currentUserStudentNumber,
           due: row.dueAt,
           requestedAt: row.rentedAt,
           serverId: row.id,
@@ -253,16 +286,22 @@ class ItemStore extends ChangeNotifier {
           ServerRentalStatus.cancelled => RequestStatus.cancelled,
           ServerRentalStatus.expired => RequestStatus.expired,
           _ => RequestStatus.approved,
-        };
+        }
+        ..rejectionReason = row is AdminRentalResponse
+            ? row.rejectReason
+            : null;
 
   RentalRecord _serverRecord(RentalResponse row) => RentalRecord(
     item: _itemForRental(row),
     start: row.rentedAt,
     due: row.dueAt,
     returnedAt: row.returnedAt,
-    student: currentUserName,
-    studentId: currentUserId,
-    studentNumber: currentUserStudentNumber,
+    student: row is AdminRentalResponse ? row.studentName : currentUserName,
+    studentId: row is AdminRentalResponse ? row.studentNumber : currentUserId,
+    studentNumber: row is AdminRentalResponse
+        ? row.studentNumber
+        : currentUserStudentNumber,
+    serverId: row.id,
     serverManaged: true,
     serverReturnPending: row.status == ServerRentalStatus.returnRequested,
   );
@@ -278,11 +317,79 @@ class ItemStore extends ChangeNotifier {
   final Map<int, int> _stockAdjustments = {};
   int _nextLocalId = -1;
 
+  List<DemoRequest> get adminRequests => _isAdminSession
+      ? _orderedServerRentals.map(_serverRequest).toList()
+      : requests;
+
+  List<RentalRecord> get adminRentalRecords => _isAdminSession
+      ? _orderedServerRentals
+            .where(
+              (row) =>
+                  row.status == ServerRentalStatus.rented ||
+                  row.status == ServerRentalStatus.returnRequested ||
+                  row.status == ServerRentalStatus.returned,
+            )
+            .map(_serverRecord)
+            .toList()
+      : rentals;
+
   List<RentalRecord> get allActiveRentals =>
-      rentals.where((rental) => rental.isActive).toList();
-  List<DemoRequest> get pendingRequests => requests
+      adminRentalRecords.where((rental) => rental.isActive).toList();
+
+  List<DemoRequest> get pendingRequests => adminRequests
       .where((request) => request.status == RequestStatus.pending)
       .toList();
+
+  Future<bool> submitApproval(DemoRequest request) async {
+    if (_rentalApi == null) return approveRequest(request);
+
+    final id = request.serverId;
+    if (!_isAdminSession || id == null) return false;
+
+    final success = await _changeRental(
+      (token) => _rentalApi.approveRental(token, id),
+    );
+
+    if (success && !_disposed) await loadItems();
+    return success;
+  }
+
+  Future<bool> submitRejection(
+    DemoRequest request, {
+    required String reason,
+  }) async {
+    if (_rentalApi == null) {
+      return rejectRequest(request, reason: reason);
+    }
+
+    final id = request.serverId;
+    if (!_isAdminSession || id == null) return false;
+
+    return _changeRental((token) => _rentalApi.rejectRental(token, id, reason));
+  }
+
+  Future<bool> submitReturnRequest(RentalRecord rental) async {
+    if (_rentalApi == null) return requestReturn(rental);
+
+    final id = rental.serverId;
+    if (_isAdminSession || id == null) return false;
+
+    return _changeRental((token) => _rentalApi.requestReturn(token, id));
+  }
+
+  Future<bool> submitReturnCompletion(RentalRecord rental) async {
+    if (_rentalApi == null) return confirmReturn(rental);
+
+    final id = rental.serverId;
+    if (!_isAdminSession || id == null) return false;
+
+    final success = await _changeRental(
+      (token) => _rentalApi.completeReturn(token, id),
+    );
+
+    if (success && !_disposed) await loadItems();
+    return success;
+  }
 
   bool approveRequest(DemoRequest request) {
     refreshExpiredRequests();
@@ -339,6 +446,124 @@ class ItemStore extends ChangeNotifier {
     request.status = RequestStatus.cancelled;
     notifyListeners();
     return true;
+  }
+
+  bool itemActionPending = false;
+
+  Future<bool> submitItemSave({
+    RentalItem? original,
+    required String name,
+    required String category,
+    required String location,
+    required int total,
+    required int availableCount,
+    required ProductKind kind,
+  }) async {
+    if (_rentalApi == null) {
+      return saveItem(
+        original: original,
+        name: name,
+        category: category,
+        location: location,
+        total: total,
+        availableCount: availableCount,
+        kind: kind,
+      );
+    }
+
+    final api = _api;
+    final token = _rentalToken;
+
+    if (api == null ||
+        token == null ||
+        !_isAdminSession ||
+        _disposed ||
+        isLoading ||
+        itemActionPending ||
+        rentalActionPending) {
+      return false;
+    }
+
+    if (name.trim().isEmpty ||
+        name.trim().length > 100 ||
+        category.trim().isEmpty ||
+        category.trim().length > 80 ||
+        location.trim().isEmpty ||
+        location.trim().length > 500 ||
+        total < 1 ||
+        total > 10000 ||
+        availableCount < 0 ||
+        availableCount > total) {
+      return false;
+    }
+
+    itemActionPending = true;
+    notifyListeners();
+
+    try {
+      final saved = await api.saveItem(
+        token: token,
+        id: original?.id,
+        name: name,
+        category: category,
+        location: location,
+        total: total,
+        availableCount: availableCount,
+      );
+
+      if (_disposed || _rentalToken != token) return false;
+
+      final index = _items.indexWhere((item) => item.id == saved.id);
+
+      if (index == -1) {
+        _items.add(saved);
+      } else {
+        _items[index] = saved;
+      }
+
+      _localItems.remove(saved.id);
+      _stockAdjustments.remove(saved.id);
+      _updateReferences();
+
+      return true;
+    } finally {
+      itemActionPending = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<bool> submitItemDeletion(RentalItem item) async {
+    final api = _api;
+    final token = _rentalToken;
+
+    if (api == null ||
+        token == null ||
+        !_isAdminSession ||
+        _disposed ||
+        isLoading ||
+        itemActionPending ||
+        rentalActionPending ||
+        item.id <= 0) {
+      return false;
+    }
+
+    itemActionPending = true;
+    notifyListeners();
+
+    try {
+      await api.deleteItem(token, item.id);
+
+      if (_disposed || _rentalToken != token) return false;
+
+      _items.removeWhere((value) => value.id == item.id);
+      _localItems.remove(item.id);
+      _stockAdjustments.remove(item.id);
+
+      return true;
+    } finally {
+      itemActionPending = false;
+      if (!_disposed) notifyListeners();
+    }
   }
 
   bool saveItem({
@@ -441,7 +666,7 @@ class ItemStore extends ChangeNotifier {
       .toList(growable: false);
 
   Future<void> loadItems() async {
-    if (isLoading || _api == null) return;
+    if (isLoading || itemActionPending || _api == null) return;
     isLoading = true;
     errorMessage = null;
     notifyListeners();
@@ -449,7 +674,10 @@ class ItemStore extends ChangeNotifier {
     try {
       final loaded = await _api.fetchItems();
       // Preserve explicit local demo edits across an API refresh.
-      final merged = {for (final item in loaded) item.id: item, ..._localItems};
+      final merged = {
+        for (final item in loaded) item.id: item,
+        if (_rentalApi == null) ..._localItems,
+      };
       _items
         ..clear()
         ..addAll(merged.values);
@@ -466,6 +694,9 @@ class ItemStore extends ChangeNotifier {
   }
 
   int available(RentalItem item) {
+    if (usesServerRentals) {
+      return item.initialAvailable.clamp(0, item.total);
+    }
     final remaining =
         item.initialAvailable +
         (_stockAdjustments[item.id] ?? 0) -
@@ -537,6 +768,8 @@ class ItemStore extends ChangeNotifier {
     _disposed = true;
     noticeStore.removeListener(notifyListeners);
     noticeStore.dispose();
+    notificationStore.removeListener(notifyListeners);
+    notificationStore.dispose();
     _api?.close();
     super.dispose();
   }

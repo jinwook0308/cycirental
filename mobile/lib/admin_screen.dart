@@ -18,11 +18,13 @@ class AdminScreen extends StatefulWidget {
     this.accessToken,
     this.onLogout,
   });
+
   final AuthApi? authApi;
   final String? accessToken;
   final VoidCallback? onLogout;
   final AppUser user;
   final ItemStore store;
+
   @override
   State<AdminScreen> createState() => _AdminScreenState();
 }
@@ -109,7 +111,7 @@ class _AdminScreenState extends State<AdminScreen> {
       builder: (context) => AlertDialog(
         title: const Text('반납 확인'),
         content: Text(
-          '${rental.student}님의 ${rental.item.name}을 받으셨나요? 확인하면 재고에 반영됩니다.',
+          '${rental.student}님의 ${rental.item.name}을 받으셨나요? \n확인하면 재고에 반영됩니다.',
         ),
         actions: [
           TextButton(
@@ -124,10 +126,12 @@ class _AdminScreenState extends State<AdminScreen> {
       ),
     );
     if (!mounted || confirmed != true) return;
-    if (store.confirmReturn(rental)) {
-      message('반납이 완료되었습니다.');
-    } else {
-      message('반납 요청 상태를 확인해 주세요.');
+    try {
+      final success = await store.submitReturnCompletion(rental);
+      if (!mounted) return;
+      message(success ? '반납이 완료되었습니다.' : '반납 요청 상태를 확인해 주세요.');
+    } on AuthApiException catch (error) {
+      if (mounted) message(error.message);
     }
   }
 
@@ -357,22 +361,29 @@ class _AdminScreenState extends State<AdminScreen> {
       builder: (_) => const _RejectionDialog(),
     );
     if (!mounted || reason == null) return;
-    message(
-      store.rejectRequest(request, reason: reason)
-          ? '신청을 거절했습니다.'
-          : '신청 상태와 거절 사유를 확인해 주세요.',
-    );
+    try {
+      final success = await store.submitRejection(request, reason: reason);
+      if (!mounted) return;
+      message(success ? '신청을 거절했습니다.' : '신청 상태와 거절 사유를 확인해 주세요.');
+    } on AuthApiException catch (error) {
+      if (mounted) message(error.message);
+    }
   }
 
   Future<void> refreshData() async {
     store.refreshExpiredRequests();
-    await Future.wait([store.loadItems(), loadRecoverySummary()]);
+    await Future.wait([
+      store.loadItems(),
+      store.loadMyRentals(),
+      loadRecoverySummary(),
+    ]);
   }
 
   void openRequests(String filter) => setState(() {
     tab = 2;
     requestFilter = filter;
   });
+
   void openReturns(String filter) => setState(() {
     tab = 3;
     returnFilter = filter;
@@ -445,11 +456,13 @@ class _AdminScreenState extends State<AdminScreen> {
       ),
     );
     if (!mounted || confirmed != true) return;
-    message(
-      store.approveRequest(request)
-          ? '대여를 승인했습니다.'
-          : '재고와 반납일을 확인해 주세요. 신청일 기준 최대 14일입니다.',
-    );
+    try {
+      final success = await store.submitApproval(request);
+      if (!mounted) return;
+      message(success ? '대여를 승인했습니다.' : '재고와 반납일을 확인해 주세요.');
+    } on AuthApiException catch (error) {
+      if (mounted) message(error.message);
+    }
   }
 
   Widget filters(
@@ -477,12 +490,14 @@ class _AdminScreenState extends State<AdminScreen> {
 
   int filterCount(String prefix, String label) {
     if (prefix == 'admin-requests') {
-      return store.requests
+      return store.adminRequests
           .where((r) => label == '전체' || requestStatusLabel(r.status) == label)
           .length;
     }
     if (prefix == 'admin-returns') {
-      return store.rentals.where((r) => returnMatches(r, label)).length;
+      return store.adminRentalRecords
+          .where((r) => returnMatches(r, label))
+          .length;
     }
     final query = itemQuery.trim().toLowerCase();
     return store.items
@@ -620,7 +635,7 @@ class _AdminScreenState extends State<AdminScreen> {
   }
 
   Widget requests() {
-    final filtered = store.requests
+    final filtered = store.adminRequests
         .where(
           (request) =>
               requestFilter == '전체' ||
@@ -691,7 +706,7 @@ class _AdminScreenState extends State<AdminScreen> {
 
   Widget returns() {
     final today = dateOnly(DateTime.now());
-    final filtered = store.rentals
+    final filtered = store.adminRentalRecords
         .where((rental) => returnMatches(rental, returnFilter))
         .toList();
     final active = filtered.where((rental) => rental.isActive).toList();
@@ -778,8 +793,10 @@ class _AdminScreenState extends State<AdminScreen> {
 
 class AdminItemEditor extends StatefulWidget {
   const AdminItemEditor({super.key, required this.store, this.item});
+
   final ItemStore store;
   final RentalItem? item;
+
   @override
   State<AdminItemEditor> createState() => _AdminItemEditorState();
 }
@@ -803,7 +820,7 @@ class _AdminItemEditorState extends State<AdminItemEditor> {
     available = TextEditingController(
       text: '${item == null ? 1 : widget.store.available(item)}',
     );
-    category = item?.category ?? '전자기기';
+    category = item?.category ?? '컴퓨터/주변기기';
     kind = item?.kind ?? ProductKind.laptop;
   }
 
@@ -817,6 +834,7 @@ class _AdminItemEditorState extends State<AdminItemEditor> {
 
   String? requiredText(String? value) =>
       value == null || value.trim().isEmpty ? '내용을 입력해 주세요.' : null;
+
   String? number(String? value) =>
       int.tryParse(value ?? '') == null || int.parse(value!) < 0
       ? '0 이상의 정수를 입력해 주세요.'
@@ -846,50 +864,49 @@ class _AdminItemEditorState extends State<AdminItemEditor> {
           DropdownButtonFormField<String>(
             initialValue: category,
             decoration: const InputDecoration(labelText: '분류'),
-            items: ['전자기기', '촬영/영상', '실험/기타']
+            items: {
+              '컴퓨터/주변기기',
+              '전자기기',
+              'VR/AR',
+              '촬영/영상',
+              '음향/방송',
+              '충전기/케이블',
+              '실험/기타',
+              category,
+            }
                 .map(
                   (value) => DropdownMenuItem(value: value, child: Text(value)),
                 )
                 .toList(),
             onChanged: (value) => setState(() => category = value!),
           ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<ProductKind>(
-            initialValue: kind,
-            decoration: const InputDecoration(labelText: '물품 그림'),
-            items: ProductKind.values
-                .map(
-                  (value) => DropdownMenuItem(
-                    value: value,
-                    child: Text(
-                      const {
-                        ProductKind.desktop: '본체',
-                        ProductKind.monitor: '모니터',
-                        ProductKind.vr: 'VR 기기',
-                        ProductKind.projector: '프로젝터',
-                        ProductKind.camera: '카메라',
-                        ProductKind.tripod: '삼각대',
-                        ProductKind.light: '조명',
-                        ProductKind.laptop: '노트북',
-                      }[value]!,
-                    ),
-                  ),
-                )
-                .toList(),
-            onChanged: (value) => setState(() => kind = value!),
-          ),
+
           const SizedBox(height: 12),
           TextFormField(
             controller: total,
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(labelText: '전체 수량'),
             validator: number,
+            onChanged: (value) {
+              final newTotal = int.tryParse(value);
+              if (newTotal == null) return;
+
+              final item = widget.item;
+              final used = item == null
+                  ? 0
+                  : item.total - widget.store.available(item);
+
+              available.text = '${newTotal - used}';
+            },
           ),
           const SizedBox(height: 12),
           TextFormField(
             controller: available,
+            readOnly: widget.item != null,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: '대여 가능 수량'),
+            decoration: const InputDecoration(
+              labelText: '대여 가능 수량',
+            ),
             validator: number,
           ),
           const SizedBox(height: 12),
@@ -898,28 +915,94 @@ class _AdminItemEditorState extends State<AdminItemEditor> {
           ),
           const SizedBox(height: 20),
           FilledButton(
-            onPressed: () {
+            onPressed: () async {
+              if (widget.store.itemActionPending) return;
               if (!form.currentState!.validate()) return;
-              if (widget.store.saveItem(
-                original: widget.item,
-                name: name.text,
-                location: location.text,
-                category: category,
-                kind: kind,
-                total: int.parse(total.text),
-                availableCount: int.parse(available.text),
-              )) {
-                Navigator.pop(context);
-              } else {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('수량을 확인해 주세요. 대여 중·사용 불가 수량은 유지해야 합니다.'),
-                  ),
+
+              try {
+                final success = await widget.store.submitItemSave(
+                  original: widget.item,
+                  name: name.text,
+                  location: location.text,
+                  category: category,
+                  kind: kind,
+                  total: int.parse(total.text),
+                  availableCount: int.parse(available.text),
                 );
+
+                if (!mounted) return;
+
+                if (success) {
+                  Navigator.pop(context);
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('입력값과 재고 수량을 확인해 주세요.')),
+                  );
+                }
+              } catch (error) {
+                if (!mounted) return;
+                ScaffoldMessenger.of(context)
+                    .showSnackBar(SnackBar(content: Text('저장 실패: $error')));
               }
             },
             child: const Text('저장'),
           ),
+          if (widget.item != null) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.delete_outline),
+              label: const Text('물품 삭제'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.red,
+              ),
+              onPressed: () async {
+                if (widget.store.itemActionPending) return;
+
+                final confirmed = await showDialog<bool>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: const Text('물품 삭제'),
+                    content: Text(
+                      '${widget.item!.name}을(를) 삭제하시겠습니까?',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context, false),
+                        child: const Text('취소'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(context, true),
+                        child: const Text('삭제'),
+                      ),
+                    ],
+                  ),
+                );
+
+                if (!mounted || confirmed != true) return;
+
+                try {
+                  final success = await widget.store.submitItemDeletion(
+                    widget.item!,
+                  );
+
+                  if (!mounted) return;
+
+                  if (success) {
+                    Navigator.pop(context);
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('물품을 삭제할 수 없습니다.')),
+                    );
+                  }
+                } catch (error) {
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('삭제 실패: $error')),
+                  );
+                }
+              },
+            ),
+          ],
         ],
       ),
     ),
@@ -928,6 +1011,7 @@ class _AdminItemEditorState extends State<AdminItemEditor> {
 
 class _RejectionDialog extends StatefulWidget {
   const _RejectionDialog();
+
   @override
   State<_RejectionDialog> createState() => _RejectionDialogState();
 }
@@ -935,6 +1019,7 @@ class _RejectionDialog extends StatefulWidget {
 class _RejectionDialogState extends State<_RejectionDialog> {
   final form = GlobalKey<FormState>();
   final reason = TextEditingController();
+
   @override
   void dispose() {
     reason.dispose();

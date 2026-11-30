@@ -88,8 +88,23 @@ class _DeptRentalAppState extends State<DeptRentalApp>
       store.currentUserName = account.name;
       store.currentUserStudentNumber = account.studentNumber ?? '';
       store.setRentalSession(
-        account.isAdmin || account.mustChangePassword ? null : token,
+        account.mustChangePassword ? null : token,
+        isAdmin: account.isAdmin,
       );
+      store.noticeStore.setSession(
+        account.mustChangePassword ? null : token,
+        isAdmin: account.isAdmin,
+        accountId: store.currentUserId,
+      );
+      store.notificationStore.setSession(
+        account.mustChangePassword ? null : token,
+        accountId: store.currentUserId,
+      );
+
+      if (!account.mustChangePassword) {
+        unawaited(store.noticeStore.loadNotices());
+        unawaited(store.notificationStore.loadNotifications());
+      }
       store.refreshExpiredRequests();
       signedIn = true;
     });
@@ -106,6 +121,8 @@ class _DeptRentalAppState extends State<DeptRentalApp>
       store.currentUserName = '';
       store.currentUserStudentNumber = '';
       store.setRentalSession(null);
+      store.noticeStore.setSession(null);
+      store.notificationStore.setSession(null);
     });
   }
 
@@ -126,6 +143,8 @@ class _DeptRentalAppState extends State<DeptRentalApp>
     if (state == AppLifecycleState.resumed) {
       store.refreshExpiredRequests();
       unawaited(store.loadMyRentals());
+      unawaited(store.noticeStore.loadNotices());
+      unawaited(store.notificationStore.loadNotifications());
     }
   }
 
@@ -232,6 +251,7 @@ typedef LoginCallback = void Function(AppUser account, String? accessToken);
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.onEnter, required this.authApi});
+
   final LoginCallback onEnter;
   final AuthApi authApi;
 
@@ -432,6 +452,7 @@ class PrimaryAction extends StatelessWidget {
     required this.label,
     required this.onPressed,
   });
+
   final String label;
   final VoidCallback? onPressed;
 
@@ -463,6 +484,7 @@ class AppShell extends StatefulWidget {
     this.authApi,
     this.accessToken,
   });
+
   final AppUser user;
   final ItemStore store;
   final VoidCallback onLogout;
@@ -490,6 +512,8 @@ class _AppShellState extends State<AppShell> {
   void openAlerts() {
     final store = widget.store;
     unawaited(store.loadMyRentals());
+    unawaited(store.noticeStore.loadNotices());
+    unawaited(store.notificationStore.loadNotifications());
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => Scaffold(
@@ -537,7 +561,31 @@ class _AppShellState extends State<AppShell> {
           IconButton(
             tooltip: '알림 보기',
             onPressed: openAlerts,
-            icon: const Icon(Icons.notifications_none_rounded),
+            icon: Badge(
+              backgroundColor: primaryBlue,
+              textColor: Colors.white,
+              isLabelVisible:
+                  widget.store.noticeStore.unreadCount > 0 ||
+                  widget.store.notificationStore.unreadCount > 0,
+              label:
+                  (widget.store.noticeStore.unreadImportantCount +
+                          widget.store.notificationStore.unreadCount) >
+                      0
+                  ? Text(
+                      (widget.store.noticeStore.unreadImportantCount +
+                                  widget.store.notificationStore.unreadCount) >
+                              99
+                          ? '99+'
+                          : '${widget.store.noticeStore.unreadImportantCount + widget.store.notificationStore.unreadCount}',
+                    )
+                  : null,
+              child: const Icon(Icons.notifications_none_rounded),
+            ),
+          ),
+          IconButton(
+            tooltip: '빠른 로그아웃',
+            onPressed: widget.onLogout,
+            icon: const Icon(Icons.logout_rounded),
           ),
         ],
       ),
@@ -664,6 +712,7 @@ class HomeScreen extends StatelessWidget {
     required this.openAlerts,
     this.onRentalTab,
   });
+
   final AppUser user;
   final ItemStore store;
   final ValueChanged<RentalItem> openItem;
@@ -685,7 +734,7 @@ class HomeScreen extends StatelessWidget {
         builder: (_) => NoticesScreen(store: store.noticeStore),
       ),
     ),
-    onNotice: (notice) => showNotice(context, notice),
+    onNotice: (notice) => showNotice(context, notice, store: store.noticeStore),
   );
 }
 
@@ -696,6 +745,7 @@ class SectionHeading extends StatelessWidget {
     this.action,
     this.onPressed,
   });
+
   final String title;
   final String? action;
   final VoidCallback? onPressed;
@@ -726,6 +776,7 @@ class SectionHeading extends StatelessWidget {
 
 class ItemsScreen extends StatefulWidget {
   const ItemsScreen({super.key, required this.store, required this.openItem});
+
   final ItemStore store;
   final ValueChanged<RentalItem> openItem;
 
@@ -957,6 +1008,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
 
 class AvailabilityPill extends StatelessWidget {
   const AvailabilityPill({super.key, required this.available});
+
   final int available;
 
   @override
@@ -979,6 +1031,7 @@ class AvailabilityPill extends StatelessWidget {
 
 class DetailScreen extends StatefulWidget {
   const DetailScreen({super.key, required this.item, required this.store});
+
   final RentalItem item;
   final ItemStore store;
 
@@ -1196,6 +1249,7 @@ class InfoLine extends StatelessWidget {
     required this.title,
     required this.value,
   });
+
   final IconData icon;
   final String title;
   final String value;
@@ -1225,6 +1279,7 @@ class InfoLine extends StatelessWidget {
 
 class RentalsScreen extends StatelessWidget {
   const RentalsScreen({super.key, required this.store, this.initialIndex = 0});
+
   final ItemStore store;
   final int initialIndex;
 
@@ -1325,7 +1380,9 @@ class RentalsScreen extends StatelessWidget {
                         final rental = store.activeRentals[index];
                         return _RentalCard(
                           rental: rental,
-                          onReturn: rental.serverManaged
+                          onReturn:
+                              store.rentalActionPending ||
+                                  rental.isReturnPending
                               ? null
                               : () async {
                                   final confirm = await showDialog<bool>(
@@ -1333,7 +1390,7 @@ class RentalsScreen extends StatelessWidget {
                                     builder: (context) => AlertDialog(
                                       title: const Text('반납 요청'),
                                       content: Text(
-                                        '${rental.item.name}의 반납을 요청하시겠어요? 관리자 확인 후 반납이 완료됩니다.',
+                                        '${rental.item.name}의 반납을 요청하시겠어요?\n관리자 확인 후 반납이 완료됩니다.',
                                       ),
                                       actions: [
                                         TextButton(
@@ -1350,7 +1407,18 @@ class RentalsScreen extends StatelessWidget {
                                     ),
                                   );
                                   if (confirm == true) {
-                                    store.requestReturn(rental);
+                                    try {
+                                      await store.submitReturnRequest(rental);
+                                    } on AuthApiException catch (error) {
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                              SnackBar(
+                                                content: Text(error.message),
+                                              ),
+                                            );
+                                      }
+                                    }
                                   }
                                 },
                         );
@@ -1381,6 +1449,7 @@ class _RequestCard extends StatelessWidget {
     this.onCancel,
     this.cancelPending = false,
   });
+
   final DemoRequest request;
   final VoidCallback? onCancel;
   final bool cancelPending;
@@ -1457,6 +1526,7 @@ class _RequestCard extends StatelessWidget {
 
 class _EmptyPanel extends StatelessWidget {
   const _EmptyPanel({required this.message});
+
   final String message;
 
   @override
@@ -1482,6 +1552,7 @@ class _EmptyPanel extends StatelessWidget {
 
 class _RentalCard extends StatelessWidget {
   const _RentalCard({required this.rental, this.onReturn});
+
   final RentalRecord rental;
   final VoidCallback? onReturn;
 
@@ -1596,6 +1667,7 @@ class _RentalCard extends StatelessWidget {
 
 class _ReminderBanner extends StatelessWidget {
   const _ReminderBanner({required this.rental});
+
   final RentalRecord rental;
 
   @override
@@ -1636,62 +1708,226 @@ class _ReminderBanner extends StatelessWidget {
 
 class AlertsScreen extends StatelessWidget {
   const AlertsScreen({super.key, required this.store});
+
   final ItemStore store;
 
   @override
   Widget build(BuildContext context) {
     final today = dateOnly(DateTime.now());
-    return ListView(
+    final notices = store.noticeStore;
+    final notifications = store.notificationStore;
+
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(17),
-      children: [
-        const Text('대여 상태와 반납 일정을 확인하세요.', style: TextStyle(color: muted)),
-        RentalLoadNotice(store: store),
-        if (store.rentalCountsKnown &&
-            store.activeRentals.isEmpty &&
-            store.myRequests.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(30),
-            child: Center(child: Text('확인할 알림이 없습니다.')),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                '공지사항',
+                style: TextStyle(
+                  color: ink,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => NoticesScreen(store: notices),
+                  ),
+                ),
+                child: const Text('전체 보기'),
+              ),
+            ],
           ),
-        const SizedBox(height: 10),
-        for (final rental in store.activeRentals)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 9),
-            child: _AlertRow(
+          if (notices.unreadCount == 0)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text('읽지 않은 공지가 없습니다.', style: TextStyle(color: muted)),
+            ),
+          for (final notice in notices.notices.where(notices.isUnread))
+            _AlertRow(
+              urgent: false,
+              unread: true,
+              highlighted: notice.isImportant,
+              icon: notice.isImportant
+                  ? Icons.push_pin_outlined
+                  : Icons.campaign_outlined,
+              message: notice.displayTitle,
+              time: dateText(notice.updatedAt),
+              onTap: () => showNotice(context, notice, store: notices),
+            ),
+          const SizedBox(height: 12),
+          const Divider(),
+          const SizedBox(height: 12),
+          const Text(
+            '대여 알림',
+            style: TextStyle(
+              color: ink,
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text('대여 상태와 반납 일정을 확인하세요.', style: TextStyle(color: muted)),
+          RentalLoadNotice(store: store),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            children: [
+              TextButton.icon(
+                onPressed:
+                    notifications.unreadCount == 0 ||
+                        notifications.isActionPending
+                    ? null
+                    : () async {
+                        try {
+                          await notifications.markAllRead();
+                        } catch (error) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('읽음 처리 실패: $error')),
+                          );
+                        }
+                      },
+                icon: const Icon(Icons.done_all, size: 18),
+                label: Text(notifications.isBulkReading ? '처리 중...' : '전체 읽음'),
+              ),
+              TextButton.icon(
+                onPressed:
+                    notifications.isActionPending ||
+                        !notifications.notifications.any(
+                          (notice) => !notice.isUnread,
+                        )
+                    ? null
+                    : () async {
+                        try {
+                          await notifications.hideReadNotifications();
+                        } catch (error) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('삭제 실패: $error')),
+                          );
+                        }
+                      },
+                icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                label: const Text('읽은 알림 삭제'),
+              ),
+            ],
+          ),
+          if (store.rentalCountsKnown &&
+              store.activeRentals.isEmpty &&
+              !notifications.isLoading &&
+              notifications.errorMessage == null &&
+              notifications.notifications.isEmpty &&
+              (store.usesServerRentals || store.myRequests.isEmpty))
+            const Padding(
+              padding: EdgeInsets.all(30),
+              child: Center(child: Text('확인할 알림이 없습니다.')),
+            ),
+          const SizedBox(height: 10),
+
+          for (final rental in store.activeRentals)
+            _AlertRow(
               urgent: rental.due.difference(today).inDays <= 1,
-              icon: Icons.notifications_active_outlined,
+              icon: Icons.event_outlined,
               message: _alertText(rental, today),
               time: dateText(rental.due),
             ),
-          ),
-        for (final request in store.myRequests)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 9),
-            child: _AlertRow(
-              urgent: false,
-              icon: request.status == RequestStatus.approved
-                  ? Icons.check_circle_outline
-                  : Icons.info_outline,
-              message:
-                  '${request.item.name}: ${switch (request.status) {
-                    RequestStatus.pending => '관리자 승인 대기 중입니다.',
-                    RequestStatus.approved => '대여 신청이 승인되었습니다.',
-                    RequestStatus.rejected => '신청 거절: ${request.rejectionReason ?? "사유 없음"}',
-                    RequestStatus.cancelled => '대여 신청을 취소했습니다.',
-                    RequestStatus.expired => '대여 신청이 만료되었습니다.',
-                  }}',
-              time: dateText(request.requestedAt),
+
+          if (notifications.isLoading) const LinearProgressIndicator(),
+
+          if (notifications.errorMessage != null)
+            TextButton(
+              onPressed: notifications.loadNotifications,
+              child: Text(notifications.errorMessage!),
             ),
-          ),
-      ],
+
+          for (final notification in notifications.notifications)
+            _AlertRow(
+              urgent: false,
+              unread: notification.isUnread,
+              highlighted: notification.isUnread,
+              icon: notification.isUnread
+                  ? Icons.notifications_active_outlined
+                  : Icons.notifications_none_rounded,
+              message: notification.message,
+              time: noticeDate(notification.createdAt),
+              onDelete: notifications.isActionPending
+                  ? null
+                  : () async {
+                      try {
+                        final success = await notifications.hideNotification(
+                          notification.id,
+                        );
+
+                        if (!success && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('알림을 삭제하지 못했습니다.')),
+                          );
+                        }
+                      } catch (error) {
+                        if (!context.mounted) return;
+
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('삭제 실패: $error')),
+                        );
+                      }
+                    },
+              onTap: notifications.isActionPending
+                  ? null
+                  : () async {
+                      try {
+                        await notifications.markRead(notification);
+                      } catch (error) {
+                        if (!context.mounted) return;
+
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('읽음 처리 실패: $error')),
+                        );
+                      }
+                    },
+            ),
+          if (!store.usesServerRentals)
+            for (final request in store.myRequests)
+              _AlertRow(
+                urgent: false,
+                icon: request.status == RequestStatus.approved
+                    ? Icons.check_circle_outline
+                    : Icons.info_outline,
+                message:
+                    '${request.item.name}: ${switch (request.status) {
+                      RequestStatus.pending => '관리자 승인 대기 중입니다.',
+                      RequestStatus.approved => '대여 신청이 승인되었습니다.',
+                      RequestStatus.rejected => '신청 거절: ${request.rejectionReason ?? "사유 없음"}',
+                      RequestStatus.cancelled => '대여 신청을 취소했습니다.',
+                      RequestStatus.expired => '대여 신청이 만료되었습니다.',
+                    }}',
+                time: dateText(request.requestedAt),
+              ),
+        ],
+      ),
     );
   }
 
   String _alertText(RentalRecord rental, DateTime today) {
     final remaining = rental.due.difference(today).inDays;
-    if (remaining < 0) return '${rental.item.name}의 반납 예정일이 지났습니다.';
-    if (remaining == 0) return '${rental.item.name}의 반납 예정일이 오늘입니다.';
-    if (remaining == 1) return '${rental.item.name}의 반납 예정일이 내일입니다.';
+
+    if (remaining < 0) {
+      return '${rental.item.name}의 반납 예정일이 지났습니다.';
+    }
+
+    if (remaining == 0) {
+      return '${rental.item.name}의 반납 예정일이 오늘입니다.';
+    }
+
+    if (remaining == 1) {
+      return '${rental.item.name}의 반납 예정일이 내일입니다.';
+    }
+
     return '${rental.item.name}의 반납 예정일은 ${dateText(rental.due)}입니다.';
   }
 }
@@ -1702,43 +1938,75 @@ class _AlertRow extends StatelessWidget {
     required this.icon,
     required this.message,
     required this.time,
+    this.unread = false,
+    this.highlighted = false,
+    this.onTap,
+    this.onDelete,
   });
+
   final bool urgent;
+  final bool unread;
+  final bool highlighted;
   final IconData icon;
   final String message;
   final String time;
+  final VoidCallback? onTap;
+  final VoidCallback? onDelete;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-    decoration: BoxDecoration(
-      color: urgent ? blush : Colors.white,
-      border: Border.all(color: urgent ? const Color(0xFFFFD3DB) : line),
-      borderRadius: BorderRadius.circular(13),
-    ),
-    child: Row(
-      children: [
-        Icon(icon, color: urgent ? danger : primaryBlue, size: 22),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            message,
-            style: TextStyle(
-              color: urgent ? danger : ink,
-              fontSize: 12,
-              fontWeight: urgent ? FontWeight.w700 : FontWeight.w500,
-            ),
-          ),
+  Widget build(BuildContext context) => Card(
+    margin: const EdgeInsets.only(bottom: 9),
+    clipBehavior: Clip.antiAlias,
+    color: urgent
+        ? blush
+        : highlighted
+        ? const Color(0xFFF0EBFF)
+        : Colors.white,
+    child: ListTile(
+      minTileHeight: 72,
+      minVerticalPadding: 12,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      leading: Icon(icon, color: urgent ? danger : primaryBlue, size: 24),
+      title: Text(
+        message,
+        style: TextStyle(
+          color: urgent ? danger : ink,
+          fontSize: 14,
+          fontWeight: unread || urgent ? FontWeight.w700 : FontWeight.w500,
         ),
-        const SizedBox(width: 6),
-        Text(time, style: const TextStyle(color: muted, fontSize: 10)),
-      ],
+      ),
+      subtitle: Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Text(time, style: const TextStyle(color: muted, fontSize: 12)),
+      ),
+      trailing: onDelete != null
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (unread)
+                  const Icon(Icons.circle, color: primaryBlue, size: 8),
+                IconButton(
+                  tooltip: '알림 삭제',
+                  icon: const Icon(
+                    Icons.delete_outline,
+                    color: danger,
+                    size: 22,
+                  ),
+                  onPressed: onDelete,
+                ),
+              ],
+            )
+          : unread
+          ? const Icon(Icons.circle, color: primaryBlue, size: 8)
+          : null,
+      onTap: onTap,
     ),
   );
 }
 
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key, required this.user});
+
   final AppUser user;
 
   @override
@@ -1786,6 +2054,7 @@ class SettingsScreen extends StatefulWidget {
     this.authApi,
     this.accessToken,
   });
+
   final ItemStore store;
   final AppUser user;
   final VoidCallback onLogout;

@@ -157,6 +157,75 @@ class AuthApi {
     body: const {},
     decode: (json) => RentalResponse.fromJson(json as Map<String, dynamic>),
   );
+  // 관리자 대여 목록
+  Future<List<AdminRentalResponse>> adminRentals(
+    String token, {
+    String? status,
+  }) => _rentalRequest(
+    token,
+    status == null
+        ? '/api/admin/rentals'
+        : '/api/admin/rentals?status=${Uri.encodeQueryComponent(status)}',
+    expectedStatus: 200,
+    decode: (json) => (json as List)
+        .map((row) => AdminRentalResponse.fromJson(
+              row as Map<String, dynamic>,
+            ))
+        .toList(),
+  );
+
+  // 관리자 대여 승인
+  Future<AdminRentalResponse> approveRental(
+    String token,
+    int id,
+  ) => _rentalRequest(
+    token,
+    '/api/admin/rentals/$id/approve',
+    expectedStatus: 200,
+    body: const {},
+    decode: (json) =>
+        AdminRentalResponse.fromJson(json as Map<String, dynamic>),
+  );
+
+  // 관리자 대여 거절
+  Future<AdminRentalResponse> rejectRental(
+    String token,
+    int id,
+    String reason,
+  ) => _rentalRequest(
+    token,
+    '/api/admin/rentals/$id/reject',
+    expectedStatus: 200,
+    body: {'reason': reason.trim()},
+    decode: (json) =>
+        AdminRentalResponse.fromJson(json as Map<String, dynamic>),
+  );
+
+  // 학생 반납 요청
+  Future<RentalResponse> requestReturn(
+    String token,
+    int id,
+  ) => _rentalRequest(
+    token,
+    '/api/rentals/$id/return-request',
+    expectedStatus: 200,
+    body: const {},
+    decode: (json) =>
+        RentalResponse.fromJson(json as Map<String, dynamic>),
+  );
+
+  // 관리자 반납 완료
+  Future<AdminRentalResponse> completeReturn(
+    String token,
+    int id,
+  ) => _rentalRequest(
+    token,
+    '/api/admin/rentals/$id/return',
+    expectedStatus: 200,
+    body: const {},
+    decode: (json) =>
+        AdminRentalResponse.fromJson(json as Map<String, dynamic>),
+  );
 
   Future<T> _rentalRequest<T>(
     String token,

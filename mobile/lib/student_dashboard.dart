@@ -56,7 +56,11 @@ class StudentDashboard extends StatelessWidget {
 
     return RefreshIndicator(
       onRefresh: () async {
-        await Future.wait([store.loadItems(), store.loadMyRentals()]);
+        await Future.wait([
+          store.loadItems(),
+          store.loadMyRentals(),
+          store.noticeStore.loadNotices(),
+        ]);
       },
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -157,6 +161,52 @@ class StudentDashboard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 22),
+          Row(
+            children: [
+              Expanded(child: _heading(context, '공지사항')),
+              TextButton(
+                key: const Key('student-all-notices'),
+                onPressed: onNotices,
+                child: const Text('전체 보기 ›'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (notices.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Text('등록된 공지사항이 없습니다.'),
+              ),
+            ),
+          for (final notice in notices)
+            Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                leading: Icon(
+                  notice.isImportant
+                      ? Icons.push_pin_outlined
+                      : Icons.campaign_outlined,
+                  color: purple,
+                ),
+                title: Text(
+                  notice.displayTitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  dateText(notice.updatedAt),
+                  style: const TextStyle(fontSize: 11),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => onNotice(notice),
+              ),
+            ),
+
           Row(
             children: [
               Expanded(child: _heading(context, '다음 반납일')),
@@ -370,51 +420,6 @@ class StudentDashboard extends StatelessWidget {
               ),
             ),
           const SizedBox(height: 22),
-          Row(
-            children: [
-              Expanded(child: _heading(context, '공지사항')),
-              TextButton(
-                key: const Key('student-all-notices'),
-                onPressed: onNotices,
-                child: const Text('전체 보기 ›'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          if (notices.isEmpty)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(20),
-                child: Text('등록된 공지사항이 없습니다.'),
-              ),
-            ),
-          for (final notice in notices)
-            Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: ListTile(
-                leading: Icon(
-                  notice.isImportant
-                      ? Icons.push_pin_outlined
-                      : Icons.campaign_outlined,
-                  color: purple,
-                ),
-                title: Text(
-                  notice.displayTitle,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                subtitle: Text(
-                  dateText(notice.updatedAt),
-                  style: const TextStyle(fontSize: 11),
-                ),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => onNotice(notice),
-              ),
-            ),
         ],
       ),
     );

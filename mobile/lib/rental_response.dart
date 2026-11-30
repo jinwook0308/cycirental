@@ -55,3 +55,41 @@ class RentalResponse {
   final DateTime? returnedAt;
   final ServerRentalStatus status;
 }
+
+class AdminRentalResponse extends RentalResponse {
+  const AdminRentalResponse({
+    required super.id,
+    required super.itemId,
+    required super.itemName,
+    required super.rentedAt,
+    required super.dueAt,
+    required super.returnedAt,
+    required super.status,
+    required this.studentName,
+    required this.studentNumber,
+    this.rejectReason,
+  });
+
+  final String studentName;
+  final String studentNumber;
+  final String? rejectReason;
+
+  factory AdminRentalResponse.fromJson(
+    Map<String, dynamic> json,
+  ) {
+    final rental = RentalResponse.fromJson(json);
+
+    return AdminRentalResponse(
+      id: rental.id,
+      itemId: rental.itemId,
+      itemName: rental.itemName,
+      rentedAt: rental.rentedAt,
+      dueAt: rental.dueAt,
+      returnedAt: rental.returnedAt,
+      status: rental.status,
+      studentName: json['studentName'] as String,
+      studentNumber: json['studentNumber'] as String,
+      rejectReason: json['rejectReason'] as String?,
+    );
+  }
+}

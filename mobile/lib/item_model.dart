@@ -52,12 +52,30 @@ class RentalItem {
   };
 
   static ProductKind _kindFor(String name) {
-    final normalized = name.toLowerCase();
-    if (normalized.contains('vr')) return ProductKind.vr;
-    if (normalized.contains('모니터')) return ProductKind.monitor;
-    if (normalized.contains('본체') || normalized.contains('데스크톱')) {
-      return ProductKind.desktop;
+    final n = name.toLowerCase();
+
+    if (n.contains('vr') || n.contains('퀘스트')) {
+      return ProductKind.vr;
     }
+    if (n.contains('모니터')) {
+      return ProductKind.monitor;
+    }
+    if (n.contains('노트북') || n.contains('laptop')) {
+      return ProductKind.laptop;
+    }
+    if (n.contains('프로젝터') || n.contains('빔프로젝터')) {
+      return ProductKind.projector;
+    }
+    if (n.contains('카메라') || n.contains('camera')) {
+      return ProductKind.camera;
+    }
+    if (n.contains('삼각대') || n.contains('tripod')) {
+      return ProductKind.tripod;
+    }
+    if (n.contains('조명') || n.contains('라이트')) {
+      return ProductKind.light;
+    }
+
     return ProductKind.desktop;
   }
 
